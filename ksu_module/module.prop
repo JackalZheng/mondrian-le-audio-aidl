@@ -1,0 +1,6 @@
+id=mondrian_le_audio_aidl_mvp
+name=POCO F5 Pro LE Audio AIDL HAL (MVP)
+version=v0.7.6
+versionCode=76
+author=Grok Bot
+description=v0.7.6: LE Audio keeps AIDL and A2DP/AAC keeps the stock QTI HIDL 2.1 offload. Fixes the v0.7.5 mistake at 0x6d8200, where one patched compare was shared (ICF) by a2dp::is_opus_supported(), LeAudioHalVerifier::SupportsLeAudioBroadcast() and SupportsLeAudioHardwareOffload(): 0x6d8200 is restored, and only the A2dpCodecs::init() call at 0x86dbf8 now returns false. Keeps all other v0.7.5 changes.

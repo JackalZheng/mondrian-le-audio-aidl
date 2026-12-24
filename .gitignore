@@ -1,0 +1,48 @@
+# Build outputs
+/build/
+/out/
+/dist/
+/gen_out/
+
+# Toolchains and pulled device/vendor libraries (not redistributed)
+/toolchain/
+/device_libs/
+/ref_libs/
+/hci_v11/vendor_libs/
+/hci_v11/backup/
+/hci_v11/out/
+
+# Binaries and proprietary blobs
+*.so
+*.o
+*.a
+*.zip
+*.apk
+*.acdb
+*.tlv
+*.mbn
+*.b[0-9][0-9]
+*.mdt
+ksu_module/files/libbluetooth_jni.so
+ksu_module/system/vendor/bin/
+ksu_module/system/vendor/lib64/
+
+# Device logs and dumps
+*.log
+*.txt
+!src/**/schema/*.txt
+*.cfa
+*.cfa.curf
+btsnoop*
+logcat*
+
+# Python
+__pycache__/
+*.pyc
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store

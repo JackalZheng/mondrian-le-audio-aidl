@@ -1,0 +1,15 @@
+# Allow hal_audio_default (android.hardware.audio.service_64) to register AIDL Bluetooth Audio HAL V4
+allow hal_audio_default hal_audio_service service_manager { add find }
+allow hal_audio_default servicemanager binder { call transfer }
+
+# Allow com.android.bluetooth (u:r:bluetooth:s0) to find and call AIDL Bluetooth Audio HAL + share FMQ ashmem fds
+allow bluetooth hal_audio_service service_manager find
+allow bluetooth hal_audio_default binder { call transfer }
+allow hal_audio_default bluetooth binder { call transfer }
+allow bluetooth hal_audio_default fd use
+allow hal_audio_default bluetooth fd use
+
+# Allow audioserver to interact with hal_audio_default
+allow audioserver hal_audio_service service_manager find
+allow audioserver hal_audio_default binder { call transfer }
+allow hal_audio_default audioserver binder { call transfer }
