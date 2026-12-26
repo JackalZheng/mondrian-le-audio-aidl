@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# v0.7.6: global APEX bind-mounts BEFORE zygote64 starts, so zygote64 (and every app
+# v0.7.7: global APEX bind-mounts BEFORE zygote64 starts, so zygote64 (and every app
 # forked from it, including com.android.bluetooth) inherits them.
 # SHA-256 guarded; every failure path exits 0.
 
@@ -18,6 +18,10 @@ JNI_V07="9b20cac31a3eafcbb2b8331582fdee4999ee669b983351808ad195ecd77cf052"
 SCN_SRC="$MODDIR/files/audio_set_scenarios.json"
 SCN_DST="/apex/com.android.btservices/etc/bluetooth/le_audio/audio_set_scenarios.json"
 SCN_ORIG="eb2f6fc63f53673dabb53fb2a22ab6e1be1a3330aa52088031013d5158934451"
+
+CFG_SRC="$MODDIR/files/audio_set_configurations.json"
+CFG_DST="/apex/com.android.btservices/etc/bluetooth/le_audio/audio_set_configurations.json"
+CFG_ORIG="a852d9432f81f0fb01a1b0546f12ff34c476fbced5a2e7e210bd3cc442caccd8"
 
 
 log_msg() {
@@ -56,8 +60,12 @@ mount_global() {
 }
 
 : > "$LOG" 2>/dev/null
-log_msg "v0.7.6 start (MODDIR=$MODDIR)"
+log_msg "v0.7.7 start (MODDIR=$MODDIR)"
 mount_global "$JNI_SRC" "$JNI_DST" "$JNI_NEW" u:object_r:system_lib_file:s0 "libbluetooth_jni.so" "$JNI_ORIG" "$JNI_V06" "$JNI_V07" "$JNI_V074" "$JNI_V075"
 SCN_NEW="$(sha "$SCN_SRC")"
 mount_global "$SCN_SRC" "$SCN_DST" "$SCN_NEW" u:object_r:system_file:s0 "audio_set_scenarios.json" "$SCN_ORIG"
+if [ -f "$CFG_SRC" ]; then
+  CFG_NEW="$(sha "$CFG_SRC")"
+  mount_global "$CFG_SRC" "$CFG_DST" "$CFG_NEW" u:object_r:system_file:s0 "audio_set_configurations.json" "$CFG_ORIG"
+fi
 exit 0

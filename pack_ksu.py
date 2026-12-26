@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Assemble and package the KernelSU / Magisk module zip for
-POCO F5 Pro (mondrian) LE Audio AIDL HAL MVP v0.7.6.
+POCO F5 Pro (mondrian) LE Audio AIDL HAL MVP v0.7.7.
 
 Usage:
   pack_ksu.py [--jni PATCHED_LIBBLUETOOTH_JNI] [--impl-qti PATCHED_IMPL_QTI]
@@ -42,7 +42,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 MOD_SRC = os.path.join(ROOT, "ksu_module")
 STAGE = os.path.join(ROOT, "build", "ksu_stage")
 DIST = os.path.join(ROOT, "build", "dist")
-VERSION = "v0.7.6"
+VERSION = "v0.7.7"
 
 EXPECTED = {
     "jni": "09cd7f199987e9d831c713f3464cc78e1b1c4d2cc7014cccd51eb5e788b7b3bd",

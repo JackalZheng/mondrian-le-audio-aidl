@@ -1,4 +1,4 @@
-# POCO F5 Pro (mondrian) LE Audio AIDL HAL — 軟體 LC3（v0.7.6）
+# POCO F5 Pro (mondrian) LE Audio AIDL HAL — 軟體 LC3（v0.7.7）
 
 在 **POCO F5 Pro**（代號 `mondrian`，Snapdragon 8+ Gen 1 / SM8475，藍牙控制器為高通 `hastings`）的原廠系統上，
 以 **KernelSU-Next 模組**補上 AOSP 的 **AIDL Bluetooth Audio HAL**，讓 LE Audio 以
@@ -11,7 +11,7 @@
 | 機型 | POCO F5 Pro / Redmi K60（`mondrian`，SM8475 `taro`） |
 | 系統 | HyperOS 3（中國版）：`/system` 為 Android 15，`/vendor` 為 Android 12（VNDK v31） |
 | Root | KernelSU-Next（模組格式亦相容 Magisk） |
-| 模組版本 | `v0.7.6`（`ksu_module/module.prop`） |
+| 模組版本 | `v0.7.7`（`ksu_module/module.prop`） |
 
 > 原廠 vendor 沒有 LE Audio 硬體 Offload 所需的 PAL / ACDB 支援，因此本專案走軟體編碼路徑。
 > 可行性盤點見 [docs/sm8475-hardware-offload-audit.md](docs/sm8475-hardware-offload-audit.md)。
@@ -105,11 +105,12 @@ Offload，LE Audio 則走 AIDL，兩者可以並存。
 | `system/vendor/etc/vintf/manifest/bluetooth_hci_1_1.xml` | `/vendor/etc/vintf/manifest/` | 宣告 `@1.1::IBluetoothHci` |
 | `files/libbluetooth_jni.so` | `/apex/com.android.btservices/lib64/libbluetooth_jni.so` | bind mount（SHA-256 防護） |
 | `files/audio_set_scenarios.json` | `/apex/com.android.btservices/etc/bluetooth/le_audio/audio_set_scenarios.json` | bind mount |
+| `files/audio_set_configurations.json` | `/apex/com.android.btservices/etc/bluetooth/le_audio/audio_set_configurations.json` | bind mount（v0.7.7 起：`One-TwoChan-SnkAse-Lc3_48_1` 為 7.5 ms / 每聲道 68 octets，雙聲道 SDU 136 B） |
 
 - `post-fs-data.sh`：在 zygote64 啟動前做全域 APEX bind mount。
 - `service.sh`：開機完成後確認 zygote64（嚴格比對 `argv[0]==zygote64 && Uid==0`）與 PID 1 的
   mount namespace 都看得到修補後的 APEX 檔案，必要時以 `nsenter` 補掛；若
-  `com.android.bluetooth` 仍看到原廠檔案則重啟一次。日誌寫入 `/data/adb/mondrian_le_audio_v07.log`。
+  `com.android.bluetooth` 仍看到原廠檔案則重啟一次。v0.7.7 起 `service.sh` 不再等到 `sys.boot_completed=1` 之後 5 秒：一偵測到 zygote64 且其內的 `com.android.btservices` APEX 可讀（每 0.5 秒輪詢，最多 60 秒）就立刻把 3 個檔案補掛進 zygote64 與 PID 1，搶在 `com.android.bluetooth` 第一次啟動之前；開機完成後再複驗一次，只有藍牙程序仍看到舊檔時才重啟一次作為後備。日誌寫入 `/data/adb/mondrian_le_audio_v07.log`。
 - `system.prop`：啟用 BAP / CSIP / VCP 等 LE Audio 相關 profile，並設定
   `persist.bluetooth.leaudio_offload.disabled=true` 強制軟體 LC3。
 - `sepolicy.rule`：允許 audio HAL 註冊 AIDL 服務，以及藍牙程序與 audio HAL 之間的 binder / FMQ 通訊。
@@ -180,7 +181,7 @@ python3 hci_v11/patch_impl_qti.py stock_impl_qti.so hci_v11/out/android.hardware
 
 # 5) 打包 KernelSU 模組
 python3 pack_ksu.py
-# -> dist/KSU-POCO-F5-Pro-LE-Audio-AIDL-MVP-v0.7.6.zip
+# -> dist/KSU-POCO-F5-Pro-LE-Audio-AIDL-MVP-v0.7.7.zip
 ```
 
 `pack_ksu.py` 會把 `ksu_module/` 的文字檔複製到 `build/ksu_stage/`，再放入下列二進位後打包：
@@ -206,3 +207,15 @@ python3 pack_ksu.py
 ## 授權
 
 `src/` 內的 AOSP 原始碼依其檔頭採用 Apache License 2.0。原廠專有函式庫不在本儲存庫內。
+
+## 變更紀錄
+
+### v0.7.7
+- `files/audio_set_configurations.json`：把這個檔案納入模組的 bind mount（先前是在手機上以熱更新方式加入）。
+  `One-TwoChan-SnkAse-Lc3_48_1` 維持 7.5 ms 幀長（`frame_duration: [0]`），每聲道 `octets_per_codec_frame` 由 75 改為 68，
+  雙聲道 SDU 為 136 B。Pixel Buds Pro 2 實測穩態丟包明顯少於 7.5 ms / 70 octets 與 10 ms / 75 octets。其餘內容與原廠相同。
+- `service.sh`：開機時 zygote64 會建立自己的 mount namespace，使 `post-fs-data.sh` 的 APEX bind mount 失效。
+  舊版等到 `boot_completed` 後 5 秒才補掛，第一個 `com.android.bluetooth` 因此以原廠檔案啟動，耳機連上又斷開數次，最後藍牙被重啟一次。
+  新版在背景先修正檔案屬性，再每 0.5 秒輪詢 zygote64 與 btservices APEX，就緒就立刻補掛；開機完成後再複驗，
+  藍牙程序若已看到修補後的檔案就不重啟。
+- `post-fs-data.sh`：版本標記更新為 v0.7.7，仍掛載全部 3 個檔案。
