@@ -7,7 +7,9 @@
 # made by post-fs-data.sh. v0.7.6 waited for sys.boot_completed=1 + 5 s, so the first
 # com.android.bluetooth started with stock files (LE Audio handshake drops / reconnect
 # loop) and was then killed once. v0.7.7 adds an early phase that polls every 0.5 s for
-# zygote64 + the btservices APEX and patches immediately, then re-verifies after boot.
+# zygote64 + the btservices APEX and patches immediately, then keeps watching until
+# sys.boot_completed=1 (Android remounts the btservices APEX inside zygote64 during
+# boot, which drops the bind-mounts), and finally re-verifies after boot.
 # com.android.bluetooth is restarted only as a last-resort fallback if it still sees
 # old files after boot.
 # Runs in background; never blocks boot.
@@ -27,7 +29,6 @@ CFG_SRC="$MODDIR/files/audio_set_configurations.json"
 CFG_DST="/apex/com.android.btservices/etc/bluetooth/le_audio/audio_set_configurations.json"
 CFG_NEW=""
 
-EARLY_WAIT_MAX=60   # seconds to wait for zygote64 + btservices APEX (polled every 0.5 s)
 BOOT_WAIT_MAX=120   # seconds to wait for sys.boot_completed=1
 
 log_msg() {
@@ -135,6 +136,42 @@ patch_ns() {
   ns_patched "$_tpid"
 }
 
+# Reuse the known zygote64 PID while it is still zygote64 and root; rescan otherwise.
+watch_zygote() {
+  if [ -n "$ZYGOTE_PID" ] && [ -r "/proc/$ZYGOTE_PID/cmdline" ]; then
+    _arg0="$(tr '\0' '\n' < "/proc/$ZYGOTE_PID/cmdline" 2>/dev/null | head -n 1)"
+    if [ "$_arg0" = "zygote64" ]; then
+      _uid=""
+      while read -r _k _v _rest; do
+        if [ "$_k" = "Uid:" ]; then _uid="$_v"; break; fi
+      done 2>/dev/null < "/proc/$ZYGOTE_PID/status"
+      [ "$_uid" = "0" ] && return 0
+    fi
+  fi
+  refresh_zygote
+}
+
+# mounts_present PID : fast check, no hashing. Lists missing bind-mounts in MISSING_MOUNTS.
+mounts_present() {
+  MISSING_MOUNTS=""
+  grep -q 'mondrian_le_audio_aidl_mvp/files/libbluetooth_jni.so /apex/com.android.btservices/lib64/libbluetooth_jni.so ' "/proc/$1/mountinfo" 2>/dev/null || MISSING_MOUNTS="${MISSING_MOUNTS} jni"
+  grep -q 'mondrian_le_audio_aidl_mvp/files/audio_set_scenarios.json /apex/com.android.btservices/etc/bluetooth/le_audio/audio_set_scenarios.json ' "/proc/$1/mountinfo" 2>/dev/null || MISSING_MOUNTS="${MISSING_MOUNTS} scn"
+  if [ -n "$CFG_NEW" ]; then
+    grep -q 'mondrian_le_audio_aidl_mvp/files/audio_set_configurations.json /apex/com.android.btservices/etc/bluetooth/le_audio/audio_set_configurations.json ' "/proc/$1/mountinfo" 2>/dev/null || MISSING_MOUNTS="${MISSING_MOUNTS} cfg"
+  fi
+  [ -z "$MISSING_MOUNTS" ]
+}
+
+elapsed() {
+  _up=""; _idle=""
+  read -r _up _idle < /proc/uptime 2>/dev/null
+  _up="${_up%%.*}"
+  case "$_up" in
+    ''|*[!0-9]*) echo "?" ;;
+    *) echo "$((_up - WATCH_START))" ;;
+  esac
+}
+
 bt_state() {
   # prints "pid=.. jni=.. scn=.. cfg=.." for each running com.android.bluetooth
   for _b in $(pidof com.android.bluetooth 2>/dev/null); do
@@ -160,43 +197,61 @@ bt_state() {
   fi
   [ -n "$CFG_NEW" ] || log_msg "WARN: $CFG_SRC missing; configurations will not be mounted"
 
-  # (b) Phase 1: early mount, racing ahead of com.android.bluetooth
+  # (b) Phase 1: continuous watcher until boot_completed=1.
+  # zygote64 may initially inherit the post-fs-data mounts and lose them later when
+  # Android remounts the btservices APEX, so keep watching even if already patched.
+  WATCH_START=0
+  read -r _up _idle < /proc/uptime 2>/dev/null
+  _up="${_up%%.*}"
+  case "$_up" in ''|*[!0-9]*) ;; *) WATCH_START="$_up" ;; esac
   n=0
-  EARLY_MAX_TICKS=$((EARLY_WAIT_MAX * 2))
-  until apex_ready_in_zygote; do
-    if [ "$n" -ge "$EARLY_MAX_TICKS" ]; then break; fi
+  WATCH_MAX_TICKS=$((BOOT_WAIT_MAX * 2))
+  WATCH_SEEN=0
+  WATCH_REPAIRS=0
+  LAST_Z=""
+  LAST_NS=""
+  log_msg "phase1: watching zygote64 every 0.5s until boot_completed=1 (uptime=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)s)"
+  while [ "$n" -lt "$WATCH_MAX_TICKS" ]; do
+    if watch_zygote && [ -n "$ZYGOTE_PID" ] && [ -r "/proc/$ZYGOTE_PID/root$JNI_DST" ]; then
+      _zns="$(readlink "/proc/$ZYGOTE_PID/ns/mnt" 2>/dev/null)"
+      if [ "$ZYGOTE_PID" != "$LAST_Z" ] || [ "$_zns" != "$LAST_NS" ]; then
+        log_msg "phase1: zygote64 pid=$ZYGOTE_PID ns=$_zns (previous pid=$LAST_Z ns=$LAST_NS) elapsed=$(elapsed)s uptime=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)s"
+        LAST_Z="$ZYGOTE_PID"; LAST_NS="$_zns"
+      fi
+      if ! mounts_present "$ZYGOTE_PID"; then
+        Z_MISSING="$MISSING_MOUNTS"
+        if [ "$WATCH_SEEN" = "1" ]; then
+          WATCH_REPAIRS=$((WATCH_REPAIRS + 1))
+          log_msg "phase1: LOST bind-mounts in zygote64 pid=$ZYGOTE_PID (missing:$Z_MISSING) at $(date '+%Y-%m-%d %H:%M:%S') elapsed=$(elapsed)s uptime=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)s; bt=$(pidof com.android.bluetooth 2>/dev/null); remounting"
+        else
+          log_msg "phase1: zygote64 pid=$ZYGOTE_PID missing bind-mounts (missing:$Z_MISSING) at $(date '+%Y-%m-%d %H:%M:%S') elapsed=$(elapsed)s uptime=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)s; bt=$(pidof com.android.bluetooth 2>/dev/null); mounting"
+        fi
+        # Patch zygote64 first: it is the namespace com.android.bluetooth forks from.
+        if patch_ns "$ZYGOTE_PID" "phase1 zygote64"; then
+          WATCH_SEEN=1
+          log_msg "phase1: zygote64 pid=$ZYGOTE_PID patched at $(date '+%Y-%m-%d %H:%M:%S') elapsed=$(elapsed)s uptime=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)s; bt=$(pidof com.android.bluetooth 2>/dev/null)"
+        else
+          log_msg "WARN: phase1: zygote64 pid=$ZYGOTE_PID not fully patched elapsed=$(elapsed)s; will retry"
+        fi
+      elif [ "$WATCH_SEEN" = "0" ]; then
+        WATCH_SEEN=1
+        log_msg "phase1: zygote64 pid=$ZYGOTE_PID already sees patched APEX files elapsed=$(elapsed)s uptime=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)s; continuing to watch"
+      fi
+      if ! mounts_present 1 && [ -r "/proc/1/root$JNI_DST" ]; then
+        log_msg "phase1: pid 1 missing bind-mounts (missing:$MISSING_MOUNTS) at $(date '+%Y-%m-%d %H:%M:%S') elapsed=$(elapsed)s uptime=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)s; mounting"
+        patch_ns 1 "phase1 pid 1"
+      fi
+    fi
+    [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ] && break
     sleep 0.5
     n=$((n + 1))
   done
-  if apex_ready_in_zygote; then
-    log_msg "phase1: zygote64 pid=$ZYGOTE_PID with btservices APEX ready after ~$((n / 2)).$(( (n % 2) * 5 ))s; ns=$(readlink "/proc/$ZYGOTE_PID/ns/mnt" 2>/dev/null) init_ns=$(readlink /proc/1/ns/mnt 2>/dev/null)"
-    log_msg "phase1 before: zygote64 jni=$(sha_in_ns "$ZYGOTE_PID" "$JNI_DST") scn=$(sha_in_ns "$ZYGOTE_PID" "$SCN_DST") cfg=$(sha_in_ns "$ZYGOTE_PID" "$CFG_DST") | pid1 jni=$(sha_in_ns 1 "$JNI_DST") scn=$(sha_in_ns 1 "$SCN_DST") cfg=$(sha_in_ns 1 "$CFG_DST")"
-    log_msg "phase1 bt at mount time: $(bt_state | tr '\n' ';')"
-    patch_ns 1 "phase1 pid 1"
-    refresh_zygote
-    if [ -n "$ZYGOTE_PID" ]; then
-      if patch_ns "$ZYGOTE_PID" "phase1 zygote64"; then
-        log_msg "phase1: zygote64 pid=$ZYGOTE_PID patched"
-      else
-        log_msg "WARN: phase1: zygote64 pid=$ZYGOTE_PID not fully patched; will retry after boot"
-      fi
-    fi
-    log_msg "phase1 after: zygote64 jni=$(sha_in_ns "$ZYGOTE_PID" "$JNI_DST") scn=$(sha_in_ns "$ZYGOTE_PID" "$SCN_DST") cfg=$(sha_in_ns "$ZYGOTE_PID" "$CFG_DST")"
-    log_msg "phase1 bt after mount: $(bt_state | tr '\n' ';')"
-  else
-    log_msg "WARN: phase1: zygote64 + btservices APEX not ready after ${EARLY_WAIT_MAX}s; continuing to post-boot check"
-  fi
 
   # (c) Phase 2: post-boot verify & fallback
-  w=0
-  while [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ] && [ "$w" -lt "$BOOT_WAIT_MAX" ]; do
-    sleep 1
-    w=$((w + 1))
-  done
   if [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
-    log_msg "boot_completed=1 after ${w}s (counted from end of phase1)"
+    log_msg "boot_completed=1 after $(elapsed)s ($n watcher ticks, $WATCH_REPAIRS lost-mount repairs)"
   else
-    log_msg "WARN: boot_completed not 1 after ${BOOT_WAIT_MAX}s; continuing anyway"
+    log_msg "WARN: boot_completed not 1 after ${BOOT_WAIT_MAX}s ($n watcher ticks, $WATCH_REPAIRS lost-mount repairs); continuing anyway"
   fi
 
   # PID 1 (init ns): keep global view consistent for processes not forked from zygote64
