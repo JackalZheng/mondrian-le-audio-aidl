@@ -1,4 +1,4 @@
-# POCO F5 Pro (mondrian) LE Audio AIDL HAL — 軟體 LC3（v0.7.7）
+# POCO F5 Pro (mondrian) LE Audio AIDL HAL — 軟體 LC3（v0.7.8）
 
 在 **POCO F5 Pro**（代號 `mondrian`，Snapdragon 8+ Gen 1 / SM8475，藍牙控制器為高通 `hastings`）的原廠系統上，
 以 **KernelSU-Next 模組**補上 AOSP 的 **AIDL Bluetooth Audio HAL**，讓 LE Audio 以
@@ -11,7 +11,7 @@
 | 機型 | POCO F5 Pro / Redmi K60（`mondrian`，SM8475 `taro`） |
 | 系統 | HyperOS 3（中國版）：`/system` 為 Android 15，`/vendor` 為 Android 12（VNDK v31） |
 | Root | KernelSU-Next（模組格式亦相容 Magisk） |
-| 模組版本 | `v0.7.7`（`ksu_module/module.prop`） |
+| 模組版本 | `v0.7.8`（`ksu_module/module.prop`） |
 
 > 原廠 vendor 沒有 LE Audio 硬體 Offload 所需的 PAL / ACDB 支援，因此本專案走軟體編碼路徑。
 > 可行性盤點見 [docs/sm8475-hardware-offload-audit.md](docs/sm8475-hardware-offload-audit.md)。
@@ -105,7 +105,7 @@ Offload，LE Audio 則走 AIDL，兩者可以並存。
 | `system/vendor/etc/vintf/manifest/bluetooth_hci_1_1.xml` | `/vendor/etc/vintf/manifest/` | 宣告 `@1.1::IBluetoothHci` |
 | `files/libbluetooth_jni.so` | `/apex/com.android.btservices/lib64/libbluetooth_jni.so` | bind mount（SHA-256 防護） |
 | `files/audio_set_scenarios.json` | `/apex/com.android.btservices/etc/bluetooth/le_audio/audio_set_scenarios.json` | bind mount |
-| `files/audio_set_configurations.json` | `/apex/com.android.btservices/etc/bluetooth/le_audio/audio_set_configurations.json` | bind mount（v0.7.7 起：`One-TwoChan-SnkAse-Lc3_48_1` 為 7.5 ms / 每聲道 68 octets，雙聲道 SDU 136 B） |
+| `files/audio_set_configurations.json` | `/apex/com.android.btservices/etc/bluetooth/le_audio/audio_set_configurations.json` | bind mount（v0.7.8 起：`One-TwoChan-SnkAse-Lc3_48_1` 為 10 ms / 每聲道 75 octets，雙聲道 SDU 150 B，120 kbps） |
 
 - `post-fs-data.sh`：在 zygote64 啟動前做全域 APEX bind mount。
 - `service.sh`：開機完成後確認 zygote64（嚴格比對 `argv[0]==zygote64 && Uid==0`）與 PID 1 的
@@ -181,7 +181,7 @@ python3 hci_v11/patch_impl_qti.py stock_impl_qti.so hci_v11/out/android.hardware
 
 # 5) 打包 KernelSU 模組
 python3 pack_ksu.py
-# -> dist/KSU-POCO-F5-Pro-LE-Audio-AIDL-MVP-v0.7.7.zip
+# -> dist/KSU-POCO-F5-Pro-LE-Audio-AIDL-MVP-v0.7.8.zip
 ```
 
 `pack_ksu.py` 會把 `ksu_module/` 的文字檔複製到 `build/ksu_stage/`，再放入下列二進位後打包：
@@ -209,6 +209,16 @@ python3 pack_ksu.py
 `src/` 內的 AOSP 原始碼依其檔頭採用 Apache License 2.0。原廠專有函式庫不在本儲存庫內。
 
 ## 變更紀錄
+
+### v0.7.8
+- `files/audio_set_configurations.json`：`One-TwoChan-SnkAse-Lc3_48_1` 由 7.5 ms / 每聲道 68 octets（`frame_duration: [0]`、`octets_per_codec_frame: [68, 0]`）
+  改回 10 ms / 每聲道 75 octets（`frame_duration: [1]`、`octets_per_codec_frame: [75, 0]`），雙聲道 SDU 150 B、120 kbps、每秒 100 個封包，
+  低於 `hastings` 的 155 B MTU。`One-TwoChan-SnkAse-Lc3_48_1_Low_Latency` 的 QoS 改指向新增的 `QoS_Config_10ms_75oct`
+  （`target_latency: LOW`、`retransmission_number: 2`、`max_transport_latency: 10`）。其餘內容與 v0.7.7 相同。
+- 原因：7.5 ms（7500 µs）週期在手機有負載時，軟體 LC3 的 `repeating_timer` 曾超時（最長 9420 µs），造成 ISO 連續丟包（每分鐘 19–57 包），
+  Pixel Buds Pro 2 出現左右聲道不同步（左右平衡跑掉）。10 ms 週期多出 33% 的 CPU 餘裕，封包速率也符合 `hastings` 每秒歸還 100 個 ISO credit 的節奏。
+- `service.sh`：完全沿用 v0.7.7，每 0.5 秒持續檢查 zygote64 的掛載直到 `sys.boot_completed=1`；實測開機時藍牙零重啟。
+- `module.prop`：`v0.7.8` / `versionCode=708`；`customize.sh`、`pack_ksu.py` 版本標記同步更新。
 
 ### v0.7.7
 - `files/audio_set_configurations.json`：把這個檔案納入模組的 bind mount（先前是在手機上以熱更新方式加入）。

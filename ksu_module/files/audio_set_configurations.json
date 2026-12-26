@@ -1118,7 +1118,7 @@
       "name": "One-TwoChan-SnkAse-Lc3_48_1_Low_Latency",
       "codec_config_name": "One-TwoChan-SnkAse-Lc3_48_1",
       "qos_config_name": [
-        "QoS_Config_Low_Latency"
+        "QoS_Config_10ms_75oct"
       ]
     },
     {
@@ -4339,7 +4339,7 @@
               "type": 2,
               "compound_value": {
                 "value": [
-                  0
+                  1
                 ]
               }
             },
@@ -4348,7 +4348,7 @@
               "type": 4,
               "compound_value": {
                 "value": [
-                  68,
+                  75,
                   0
                 ]
               }
@@ -9088,6 +9088,12 @@
       "target_latency": "HIGH_RELIABILITY",
       "retransmission_number": 0,
       "max_transport_latency": 0
+    },
+    {
+      "name": "QoS_Config_10ms_75oct",
+      "target_latency": "LOW",
+      "retransmission_number": 2,
+      "max_transport_latency": 10
     }
   ],
   "codec_specific_metadata": [

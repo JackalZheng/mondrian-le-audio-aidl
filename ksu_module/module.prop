@@ -1,6 +1,6 @@
 id=mondrian_le_audio_aidl_mvp
 name=POCO F5 Pro LE Audio AIDL HAL (MVP)
-version=v0.7.7
-versionCode=707
+version=v0.7.8
+versionCode=708
 author=Grok Bot
-description=v0.7.7: LE Audio 48 kHz stereo (One-TwoChan-SnkAse-Lc3_48_1) set to 7.5 ms / 68 octets per channel (136 B stereo SDU). service.sh now patches zygote64 as soon as it and the btservices APEX are up (0.5 s polling) instead of waiting for boot_completed + 5 s, so com.android.bluetooth starts with the patched files and is no longer restarted after boot. Keeps all v0.7.6 changes.
+description=v0.7.8: LE Audio 48 kHz stereo (One-TwoChan-SnkAse-Lc3_48_1) switched from 7.5 ms / 68 octets to 10 ms / 75 octets per channel (150 B stereo SDU, 120 kbps, 100 pkt/s; QoS RTN=2, max_transport_latency=10 ms). Keeps the v0.7.7 service.sh that watches zygote64 mounts every 0.5 s until boot_completed=1, and all earlier changes.
